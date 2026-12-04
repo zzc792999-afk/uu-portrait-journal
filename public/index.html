@@ -724,7 +724,7 @@ document.addEventListener('shin-sent',show);box.querySelector('button').onclick=
 </div></div><p id="gacha-hint" role="status">拧动手柄，或轻点一下。</p></div>
 <div id="pudding-game" hidden><button id="pudding-stage" aria-label="放下一块芒果丁"><span class="drop-guide"></span><span id="pudding-drop" hidden></span><span id="pudding-runner"><img alt=""><i class="pudding-bowl"></i><span id="pudding-pile"></span></span></button>
 <p id="pudding-status" role="status"></p><button id="pudding-add" class="mango-action">放芒果丁</button> <button id="pudding-done" hidden>装好啦</button></div>
-<aside id="tea-wallet"><h3>我的扭蛋奖品</h3><p>北京时间每天一颗。四款小新贴纸，另有稀有奶茶券，全站每月最多一张。</p><p id="prize-message" role="status"></p><button type="button" hidden id="prize-retry">重试</button><p id="prize-empty">奖品会收在这里。</p><div id="prize-pocket"></div></aside></dialog>
+<aside id="tea-wallet"><h3>我的扭蛋奖品</h3><p>北京时间每天一颗。四款小新贴纸，另有稀有奶茶券。</p><p id="prize-message" role="status"></p><button type="button" hidden id="prize-retry">重试</button><p id="prize-empty">奖品会收在这里。</p><div id="prize-pocket"></div></aside></dialog>
 <script>(()=>{
  const el=id=>document.getElementById(id),dialog=el('gacha'),crank=el('gacha-crank'),egg=el('gacha-egg'),stage=el('pudding-stage'),runner=el('pudding-runner'),add=el('pudding-add'),done=el('pudding-done'),status=el('pudding-status');
  let phase='idle',count=0,frame=0,timer=0,started=0,dropStart=null,grabX=null;
