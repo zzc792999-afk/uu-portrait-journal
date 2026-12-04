@@ -29,6 +29,17 @@ export function journalData(app, sql, limit) {
       console.info('Journal archive stored');
     })().catch(error=>{backup=undefined;console.error('Archive unavailable',error.code||'unavailable');});
   }
+  let couponTable;
+  app.post('/api/mango-ticket/:action',limit,async(req,res)=>{
+    const {device}=req.body||{}, action=req.params.action;
+    if(typeof device!=='string'||!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(device)||!['view','claim','use'].includes(action))return res.sendStatus(400);
+    if(!sql)return res.sendStatus(503);
+    await (couponTable??=sql`CREATE TABLE IF NOT EXISTS uu_mango_tickets(device uuid PRIMARY KEY, used boolean NOT NULL DEFAULT false)`.catch(e=>{couponTable=undefined;throw e}));
+    if(action==='claim')await sql`INSERT INTO uu_mango_tickets(device) VALUES (${device}) ON CONFLICT DO NOTHING`;
+    if(action==='use')await sql`UPDATE uu_mango_tickets SET used=true WHERE device=${device}`;
+    const rows=await sql`SELECT used FROM uu_mango_tickets WHERE device=${device}`;
+    return res.json(rows[0]||null);
+  });
   app.get('/api/activity',async(_,res)=>{
     await ensure();
     const rows=await sql`SELECT to_char(day,'YYYY-MM-DD') AS day,mood,cigarettes,star
