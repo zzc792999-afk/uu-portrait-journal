@@ -749,7 +749,7 @@ document.addEventListener('shin-sent',show);box.querySelector('button').onclick=
    else box.append(node('span','🧋'));
    const label=node('div');label.append(node('strong',names[r.reward]+(r.reward<4?'贴纸':'')),node('small',(r.day==='2000-01-01'?'往期奖励':r.day)+' · '+(r.reward===4?(r.used?'已使用':'待兑换'):(r.posted?'已贴到留言板':'已收藏'))));box.append(label);
    if(own&&r.reward<4&&!r.posted)box.append(button('贴到留言板',()=>run('post',r.id)));
-   if(own&&r.reward===4&&!r.used)box.append(button('使用这张券',()=>{if(confirm('已经喝到奶茶了吗？确认后会标为已使用。'))run('use',r.id)}));
+   if(r.reward===4)label.append(node('small','券号 #'+r.id));
    return box;
  }
  async function showWall(more=false){
@@ -771,7 +771,7 @@ document.addEventListener('shin-sent',show);box.querySelector('button').onclick=
  const watch=new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting)){watch.disconnect();showWall()}});watch.observe(wall);
  function paint(data){
    current=data.rows.find(r=>r.day===data.today)||null;
-   list.replaceChildren(...data.rows.filter(r=>r.reward!==null).map(r=>rewardCard(r,true)));
+   list.replaceChildren(...data.rows.filter(r=>r.reward!==null&&!r.revoked).map(r=>rewardCard(r,true)));
    el('prize-empty').hidden=list.childElementCount>0;
    const finished=current&&current.reward!==null;
    hint.textContent=finished?'今天的奖励已收好，明天再来。':current?'今天这颗还没拆完，点手柄继续。':'每天一颗。接满三块芒果，就能拆奖。';

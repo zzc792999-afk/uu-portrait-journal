@@ -1,0 +1,13 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>扭蛋管理</title><style>*{box-sizing:border-box}body{max-width:640px;margin:8vh auto;padding:20px;background:#fff8e6;color:#46352b;font:16px/1.7 system-ui}button,input{font:inherit;padding:7px 12px;margin:4px;border:1px solid #a68c72;border-radius:10px}button{cursor:pointer;background:#fff}article{padding:12px 0;border-top:1px dashed #b69d79}input[type=number]{width:6em}</style><h1>扭蛋管理</h1><form id="login"><label>管理密码 <input id="pw" type="password" autocomplete="current-password" required></label><button>进入</button></form><section id="panel" hidden><button id="logout">退出</button><h2>奶茶券概率</h2><form id="settings"><input id="chance" type="number" min="0" max="100" required aria-label="奶茶券百分比">% <button>保存</button></form><small>只影响之后开奖，仍受每月一张的上限约束。</small><h2>奶茶券 <button id="refresh">刷新</button></h2><div id="tickets"></div></section><p id="msg" role="status"></p><script>
+const el=id=>document.getElementById(id);let secret='',busy=false;
+async function act(action,data={}){
+ if(busy)return;busy=true;el('msg').textContent='处理中…';
+ try{const res=await fetch('https://uu-portrait-journal-api.onrender.com/api/prize-admin/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:secret,...data}),signal:AbortSignal.timeout(65000)});
+ if(!res.ok)throw Error(({401:'密码不正确。',409:'这张券的状态已变化，请刷新。',429:'操作太快，请稍等一分钟。'})[res.status]||'后台暂时连不上，请重试。');
+ const info=await res.json();el('pw').value='';el('login').hidden=true;el('panel').hidden=false;el('chance').value=info.chance;
+ el('tickets').replaceChildren(...info.tickets.map(t=>{const row=document.createElement('article');row.append('券号 #'+t.id+' · '+(t.day==='2000-01-01'?'往期':t.day)+' · '+(t.used?'已核销':'待兑换')+' ');
+ for(const [key,label] of [['redeem','核销'],['remove','删除']]){if(t.used&&key==='redeem')continue;const b=document.createElement('button');b.textContent=label;b.onclick=()=>{if(confirm('确认'+label+' #'+t.id+' 奶茶券？'+(key==='remove'&&!t.used?'删除后会释放它占用的当月名额。':'')))act(key,{id:t.id})};row.append(b)}return row}));
+ if(!info.tickets.length)el('tickets').textContent='暂无奶茶券。';el('msg').textContent=action==='list'?'':'已保存。';
+ }catch(e){el('msg').textContent=e.message}finally{busy=false}}
+el('login').onsubmit=e=>{e.preventDefault();secret=el('pw').value;act('list')};el('logout').onclick=()=>location.reload();el('refresh').onclick=()=>act('list');el('settings').onsubmit=e=>{e.preventDefault();act('chance',{chance:Number(el('chance').value)})};
+</script></html>
