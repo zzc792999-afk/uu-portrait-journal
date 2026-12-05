@@ -54,6 +54,11 @@ export function journalData(app, sql, limit) {
     await ensurePrizes();
     switch(req.params.action){
       case 'list':break;
+      case 'reset-month':{
+        const cleared=await sql`DELETE FROM uu_gacha_tea_months WHERE month=to_char(now() AT TIME ZONE 'Asia/Shanghai','YYYY-MM') AND round_id::text=${String(req.body.slot??'')} RETURNING month`;
+        if(!cleared.length)return res.sendStatus(409);
+        break;
+      }
       case 'chance':
         if(!Number.isInteger(chance)||chance<0||chance>100)return res.sendStatus(400);
         await sql`UPDATE uu_gacha_settings SET chance=${chance} WHERE id=1`;break;
@@ -67,7 +72,7 @@ export function journalData(app, sql, limit) {
       }
       default:return res.sendStatus(404);
     }
-    const [settings]=await sql`SELECT chance FROM uu_gacha_settings WHERE id=1`;
+    const [settings]=await sql`SELECT chance,(SELECT round_id::text FROM uu_gacha_tea_months WHERE month=to_char(now() AT TIME ZONE 'Asia/Shanghai','YYYY-MM')) AS slot FROM uu_gacha_settings WHERE id=1`;
     const tickets=await sql`SELECT id::text,to_char(day,'YYYY-MM-DD') AS day,used FROM uu_gacha_rounds WHERE reward=4 AND NOT revoked ORDER BY uu_gacha_rounds.id DESC`;
     res.json({...settings,tickets});
   });
