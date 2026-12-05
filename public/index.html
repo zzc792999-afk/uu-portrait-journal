@@ -96,7 +96,7 @@ header{position:sticky;top:0;z-index:8;background:#f7f2e8f7;backdrop-filter:blur
 
 
 </main><footer><div class="reading-pref">uu_ 的私人封面志<button id="reading-size" type="button" aria-pressed="false">放大阅读字号</button></div><a href="#cover">回到封面 ↑</a></footer></div>
-<dialog id="exam-letter" aria-labelledby="exam-heading"><article><small>给 uu_</small><h2 id="exam-heading">小新送来一封信</h2><details id="after-exam"><summary>给你的纸条</summary><p>哈喽哈喽，考完啦？辛苦啦。刚刚想找你来着，又怕你还在考，就先给你塞张纸条哈哈。我要是在附近就好了，还能陪你去买杯喝的，听你讲讲今天咋样，是不是超常发挥啦？</p><a class="pill" id="exam-more-notes" href="#guestbook">查看全部纸条</a></details><div class="exam-actions"><button type="button" id="exam-close">收起纸条</button></div></article></dialog><dialog id="pingyang-invite" aria-labelledby="invite-title"><div class="invite-sheet"><h2 id="invite-title">给 uu_ 的放映票</h2><button type="button" id="invite-watch" autofocus>请你看平阳县最好看的女孩</button><video id="invite-film" controls playsinline webkit-playsinline preload="none" poster="pingyang.jpg" data-src="pingyang.mp4" hidden></video><p id="invite-error" role="status" hidden>视频暂时没加载好，点视频再试一次。</p><button type="button" id="invite-close">先逛逛</button></div></dialog><dialog id="weather-welcome" aria-labelledby="welcome-title"><div class="welcome-inner"><p class="kicker">温州 · 平阳</p><h2 id="welcome-title">今天出门前</h2><div id="welcome-forecast" aria-live="polite"><p>正在查平阳天气…</p></div><form method="dialog"><button autofocus>继续看封面志</button></form><div class="welcome-shortcuts"><a href="#daily">记下心情</a><a href="#guestbook">去传纸条</a></div></div></dialog><dialog id="viewer" aria-labelledby="viewer-title"><img id="full" alt=""><div class="caption"><span id="viewer-title"></span><button id="back-photo" aria-label="上一张照片">上一张</button><button id="forward-photo" aria-label="下一张照片">下一张</button><button id="close">收起照片</button></div></dialog>
+<dialog id="exam-letter" aria-labelledby="exam-heading"><article><small>给 uu_</small><h2 id="exam-heading">小新送来一封信</h2><details id="after-exam"><summary>给你的纸条</summary><p>哈喽哈喽，考完啦？辛苦啦。刚刚想找你来着，又怕你还在考，就先给你塞张纸条哈哈。我要是在附近就好了，还能陪你去买杯喝的，听你讲讲今天咋样，是不是超常发挥啦？</p><a class="pill" id="exam-more-notes" href="#guestbook">查看全部纸条</a></details><div class="exam-actions"><button type="button" id="exam-close">收起纸条</button></div></article></dialog><dialog id="home-letter" style="width:min(86vw,420px);max-height:80vh;overflow:auto;padding:24px;background:#fff8e7;color:#48352c;border-radius:14px" aria-labelledby="home-letter-title"><h2 id="home-letter-title">给你的一封信</h2><p id="home-letter-body" style="white-space:pre-wrap;overflow-wrap:anywhere"></p><form method="dialog"><button>读完啦</button></form></dialog><dialog id="pingyang-invite" aria-labelledby="invite-title"><div class="invite-sheet"><h2 id="invite-title">给 uu_ 的放映票</h2><button type="button" id="invite-watch" autofocus>请你看平阳县最好看的女孩</button><img id="invite-photo" hidden alt="平阳放映室照片" style="max-width:100%;max-height:52vh;object-fit:contain"><video id="invite-film" controls playsinline webkit-playsinline preload="none" poster="pingyang.jpg" data-src="pingyang.mp4" hidden></video><p id="invite-error" role="status" hidden>视频暂时没加载好，点视频再试一次。</p><button type="button" id="invite-close">先逛逛</button></div></dialog><dialog id="weather-welcome" aria-labelledby="welcome-title"><div class="welcome-inner"><p class="kicker">温州 · 平阳</p><h2 id="welcome-title">今天出门前</h2><div id="welcome-forecast" aria-live="polite"><p>正在查平阳天气…</p></div><form method="dialog"><button autofocus>继续看封面志</button></form><div class="welcome-shortcuts"><a href="#daily">记下心情</a><a href="#guestbook">去传纸条</a></div></div></dialog><dialog id="viewer" aria-labelledby="viewer-title"><img id="full" alt=""><div class="caption"><span id="viewer-title"></span><button id="back-photo" aria-label="上一张照片">上一张</button><button id="forward-photo" aria-label="下一张照片">下一张</button><button id="close">收起照片</button></div></dialog>
 <script>const get=id=>document.getElementById(id);
 const pages=[...document.querySelectorAll('.spread')], links=[...document.querySelectorAll('nav a')];
 const thumbs=[...document.querySelectorAll('.selection button')], viewer=get('viewer');
@@ -267,9 +267,25 @@ addEventListener('scroll',reading,{passive:true});addEventListener('resize',read
   let seen=false;try{seen=localStorage.getItem('uu-after-exam-letter-v2')==='read'}catch{}
   const invite=el('pingyang-invite'),film=el('invite-film'),watch=el('invite-watch'),dismiss=el('invite-close');
   let arrival=true;
-  function openInvite(){film.hidden=true;watch.hidden=false;el('invite-error').hidden=true;dismiss.textContent='先逛逛';invite.showModal()}
-  watch.onclick=()=>{
-    watch.hidden=true;film.hidden=false;dismiss.textContent='看好啦';
+  const photo=el('invite-photo'),letterBox=el('home-letter'),homeApi='https://uu-portrait-journal-api.onrender.com/api/';
+  const content=location.protocol==='file:'?Promise.resolve({}):fetch(homeApi+'home-content',{signal:AbortSignal.timeout(60000)}).then(r=>r.ok?r.json():{}).catch(()=>({}));
+  let pendingLetter=null;
+  function presentLetter(){
+    if(!pendingLetter||document.querySelector('dialog[open]:not(#pingyang-invite)')||(invite.open&&watch.hidden))return;
+    const entry=pendingLetter;pendingLetter=null;el('home-letter-body').textContent=entry.letter;
+    letterBox.addEventListener('close',()=>{try{localStorage.setItem('uu-home-letter',entry.edition)}catch{}},{once:true});letterBox.showModal()
+  }
+  content.then(entry=>{if(!entry.letter)return;try{if(localStorage.getItem('uu-home-letter')===entry.edition)return}catch{}pendingLetter=entry;presentLetter()});
+  document.addEventListener('close',()=>setTimeout(presentLetter,0),true);
+
+  function openInvite(){photo.hidden=true;film.hidden=true;watch.hidden=false;el('invite-error').hidden=true;dismiss.textContent='先逛逛';invite.showModal()}
+  watch.onclick=async()=>{
+    watch.hidden=true;dismiss.textContent='加载中 · 跳过';const entry=await content;if(!invite.open||!watch.hidden)return;
+    if(entry.version){const url=homeApi+'home-file/'+encodeURIComponent(entry.version);
+      if(entry.mime?.startsWith('image/')){photo.crossOrigin='anonymous';photo.onerror=()=>{el('invite-error').hidden=false};photo.src=url;photo.hidden=false;dismiss.textContent='看好啦';return}
+      film.crossOrigin='anonymous';film.dataset.src=url;film.removeAttribute('poster');
+    }
+    film.hidden=false;dismiss.textContent='看好啦';
     if(!film.getAttribute('src'))film.src=film.dataset.src;
     else if(film.error)film.load();
     else film.currentTime=0;

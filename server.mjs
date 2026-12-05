@@ -23,10 +23,12 @@ function initialize(){
 app.get('/health',(_,res)=>res.sendStatus(200));
 app.use('/api',(req,res,next)=>{
   if (req.get('Origin')!==origin || !origin) return res.sendStatus(403);
-  res.set({'Access-Control-Allow-Origin':origin,Vary:'Origin','Access-Control-Allow-Methods':'GET, POST, OPTIONS','Access-Control-Allow-Headers':'Content-Type','Cache-Control':'no-store'});
+  res.set({'Access-Control-Allow-Origin':origin,Vary:'Origin','Access-Control-Allow-Methods':'GET, POST, OPTIONS','Access-Control-Allow-Headers':'Content-Type, Authorization, Range','Cache-Control':'no-store'});
   if(req.method==='OPTIONS') return res.sendStatus(204);
   next();
-},express.json({limit:'2kb'}));
+});
+app.use('/api/prize-admin/letter',express.json({limit:'32kb'}));
+app.use('/api',express.json({limit:'2kb'}));
 
 app.get('/api/guestbook',async(req,res)=>{
   const {nickname,before}=req.query;

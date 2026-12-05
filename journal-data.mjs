@@ -1,3 +1,4 @@
+import express from 'express';
 import {readFile} from 'node:fs/promises';
 import {createHash,timingSafeEqual} from 'node:crypto';
 
@@ -48,12 +49,59 @@ export function journalData(app, sql, limit) {
         ON CONFLICT(device,day) DO UPDATE SET used=true WHERE EXCLUDED.used AND NOT uu_gacha_rounds.used`;
     })().catch(error=>{prizesReady=undefined;throw error});
   }
+  const authorized=password=>!(typeof password!=='string'||!timingSafeEqual(createHash('sha256').update(password).digest(),Buffer.from('058949548afcc671dd97a53d1506d9ebd25db1d43cede26cbeabdeee3062cdad','hex')));
+  let contentReady;
+  const setupContent=()=>contentReady??=sql`CREATE TABLE IF NOT EXISTS uu_home_content(
+    id int PRIMARY KEY CHECK(id=1), mime text, media bytea, version uuid, letter text, edition uuid)`.catch(e=>{contentReady=null;throw e});
+  app.get('/api/home-content',async(req,res)=>{
+    await setupContent();
+    const [row]=await sql`SELECT mime,version,letter,edition FROM uu_home_content WHERE id=1`;
+    res.json(row||{});
+  });
+  app.get('/api/home-file/:version',async(req,res)=>{
+    if(!uuid.test(req.params.version))return res.sendStatus(404);
+    await setupContent();
+    const [row]=await sql`SELECT mime,encode(media,'base64') AS data FROM uu_home_content WHERE version=${req.params.version}`;
+    if(!row)return res.sendStatus(404);
+    const data=Buffer.from(row.data,'base64');res.type(row.mime);res.set('Accept-Ranges','bytes');
+    const range=req.get('Range');
+    if(!range)return res.send(data);
+    const m=/^bytes=(\d+)-(\d*)$/.exec(range);
+    if(!m)return res.status(416).set('Content-Range','bytes */'+data.length).end();
+    const start=Number(m[1]),end=m[2]?Math.min(Number(m[2]),data.length-1):data.length-1;
+    if(start>end||start>=data.length)return res.status(416).set('Content-Range','bytes */'+data.length).end();
+    res.status(206).set('Content-Range','bytes '+start+'-'+end+'/'+data.length).send(data.subarray(start,end+1));
+  });
+  app.post('/api/home-upload',limit,(req,res,next)=>authorized(req.get('Authorization')?.replace(/^Bearer /,''))?next():res.sendStatus(401),
+    express.raw({type:'application/octet-stream',limit:'5mb'}),async(req,res)=>{
+      const b=req.body;
+      if(!Buffer.isBuffer(b)||b.length<16)return res.sendStatus(400);
+      const mime=b.subarray(0,3).equals(Buffer.from([255,216,255]))?'image/jpeg':
+        b.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex'))?'image/png':
+        b.toString('ascii',0,4)==='RIFF'&&b.toString('ascii',8,12)==='WEBP'?'image/webp':
+        b.toString('ascii',4,8)==='ftyp'&&['isom','mp41','mp42','avc1','iso2','M4V '].includes(b.toString('ascii',8,12))?'video/mp4':null;
+      if(!mime)return res.sendStatus(415);
+      await setupContent();
+      await sql`INSERT INTO uu_home_content(id,mime,media,version) VALUES(1,${mime},decode(${b.toString('base64')},'base64'),gen_random_uuid())
+        ON CONFLICT(id) DO UPDATE SET mime=excluded.mime,media=excluded.media,version=excluded.version`;
+      res.sendStatus(204);
+  });
   app.post('/api/prize-admin/:action',limit,async(req,res)=>{
     const {password,id,chance}=req.body||{};
-    if(typeof password!=='string'||!timingSafeEqual(createHash('sha256').update(password).digest(),Buffer.from('058949548afcc671dd97a53d1506d9ebd25db1d43cede26cbeabdeee3062cdad','hex')))return res.sendStatus(401);
+    if(!authorized(password))return res.sendStatus(401);
     await ensurePrizes();
     switch(req.params.action){
       case 'list':break;
+      case 'letter':{
+        const letter=req.body.letter;
+        if(typeof letter!=='string'||letter.length>4000)return res.sendStatus(400);
+        await setupContent();
+        await sql`INSERT INTO uu_home_content(id,letter,edition) VALUES(1,${letter.trim()},gen_random_uuid())
+          ON CONFLICT(id) DO UPDATE SET letter=excluded.letter,edition=excluded.edition`;
+        break;
+      }
+      case 'default-media':
+        await setupContent();await sql`UPDATE uu_home_content SET media=NULL,mime=NULL,version=NULL WHERE id=1`;break;
       case 'reset-month':{
         const cleared=await sql`DELETE FROM uu_gacha_tea_months WHERE month=to_char(now() AT TIME ZONE 'Asia/Shanghai','YYYY-MM') AND round_id::text=${String(req.body.slot??'')} RETURNING month`;
         if(!cleared.length)return res.sendStatus(409);
