@@ -1,6 +1,6 @@
 import express from 'express';
 import {readFile} from 'node:fs/promises';
-import {createHash,timingSafeEqual} from 'node:crypto';
+import {createHash,timingSafeEqual,scryptSync} from 'node:crypto';
 
 export function journalData(app, sql, limit) {
   let ready, backup;
@@ -41,6 +41,9 @@ export function journalData(app, sql, limit) {
         reward smallint CHECK(reward BETWEEN 0 AND 4), used boolean NOT NULL DEFAULT false,
         posted boolean NOT NULL DEFAULT false, UNIQUE(device,day))`;
       await sql`CREATE TABLE IF NOT EXISTS uu_gacha_tea_months(month text PRIMARY KEY, round_id bigint NOT NULL UNIQUE REFERENCES uu_gacha_rounds(id))`;
+      await sql`DO $$ BEGIN IF NOT EXISTS(SELECT FROM pg_constraint WHERE conrelid='uu_gacha_rounds'::regclass AND conname='uu_gacha_reward_pool_v2') THEN
+        ALTER TABLE uu_gacha_rounds DROP CONSTRAINT IF EXISTS uu_gacha_rounds_reward_check, ADD CONSTRAINT uu_gacha_reward_pool_v2 CHECK(reward BETWEEN 0 AND 11);
+      END IF; END $$`;
       await sql`ALTER TABLE uu_gacha_rounds ADD COLUMN IF NOT EXISTS revoked boolean NOT NULL DEFAULT false`;
       await sql`CREATE TABLE IF NOT EXISTS uu_gacha_settings(id int PRIMARY KEY CHECK(id=1), chance int NOT NULL CHECK(chance BETWEEN 0 AND 100))`;
       await sql`INSERT INTO uu_gacha_settings VALUES(1,3) ON CONFLICT DO NOTHING`;
@@ -49,7 +52,7 @@ export function journalData(app, sql, limit) {
         ON CONFLICT(device,day) DO UPDATE SET used=true WHERE EXCLUDED.used AND NOT uu_gacha_rounds.used`;
     })().catch(error=>{prizesReady=undefined;throw error});
   }
-  const authorized=password=>!(typeof password!=='string'||!timingSafeEqual(createHash('sha256').update(password).digest(),Buffer.from('058949548afcc671dd97a53d1506d9ebd25db1d43cede26cbeabdeee3062cdad','hex')));
+  const authorized=password=>!(typeof password!=='string'||!timingSafeEqual(scryptSync(password,'02e4da241a6311a32558a1d3cc9bae43',64),Buffer.from('521c322caded1cd3235b2dd7558c08250b88d3faee9c489971931dc07cf1a8fb1771c36965cd555bded2aaa6daa9584f32aa3b2635d137b85944d5ea4a9a3d6d','hex')));
   let contentReady;
   const setupContent=()=>contentReady??=sql`CREATE TABLE IF NOT EXISTS uu_home_content(
     id int PRIMARY KEY CHECK(id=1), mime text, media bytea, version uuid, letter text, edition uuid)`.catch(e=>{contentReady=null;throw e});
@@ -161,12 +164,12 @@ export function journalData(app, sql, limit) {
         SELECT to_char(day,'YYYY-MM'),id FROM eligible WHERE random()<(SELECT chance FROM uu_gacha_settings WHERE id=1)/100.0
         ON CONFLICT DO NOTHING RETURNING round_id
       ) UPDATE uu_gacha_rounds r SET reward=CASE WHEN EXISTS(SELECT 1 FROM tea WHERE round_id=r.id)
-        THEN 4 ELSE floor(random()*4)::int END FROM eligible e WHERE e.id=r.id`;
+        THEN 4 WHEN random()<0.06 THEN 9+floor(random()*3)::int ELSE (ARRAY[0,1,2,3,5,6,7,8])[1+floor(random()*8)::int] END FROM eligible e WHERE e.id=r.id`;
     }
     if(action==='use')return res.sendStatus(403);
     if(action==='post'){
       const changed=action==='post'
-        ? await sql`UPDATE uu_gacha_rounds SET posted=true WHERE device=${device} AND id=${id} AND reward<4 RETURNING id`
+        ? await sql`UPDATE uu_gacha_rounds SET posted=true WHERE device=${device} AND id=${id} AND reward<>4 RETURNING id`
         : await sql`UPDATE uu_gacha_rounds SET used=true WHERE device=${device} AND id=${id} AND reward=4 RETURNING id`;
       if(!changed.length)return res.sendStatus(404);
     }
