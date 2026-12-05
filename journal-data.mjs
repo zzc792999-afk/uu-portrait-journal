@@ -46,10 +46,16 @@ export function journalData(app, sql, limit) {
       END IF; END $$`;
       await sql`ALTER TABLE uu_gacha_rounds ADD COLUMN IF NOT EXISTS revoked boolean NOT NULL DEFAULT false`;
       await sql`CREATE TABLE IF NOT EXISTS uu_gacha_settings(id int PRIMARY KEY CHECK(id=1), chance int NOT NULL CHECK(chance BETWEEN 0 AND 100))`;
-      await sql`INSERT INTO uu_gacha_settings VALUES(1,3) ON CONFLICT DO NOTHING`;
+      await sql`INSERT INTO uu_gacha_settings(id,chance) VALUES(1,3) ON CONFLICT DO NOTHING`;
+      await sql`ALTER TABLE uu_gacha_settings ADD COLUMN IF NOT EXISTS plays int NOT NULL DEFAULT 1`;
+      await sql`DO $$ BEGIN IF NOT EXISTS(SELECT FROM pg_constraint WHERE conrelid='uu_gacha_rounds'::regclass AND conname='uu_gacha_daily_turn') THEN
+      ALTER TABLE uu_gacha_rounds ADD COLUMN turn int NOT NULL DEFAULT 1, DROP CONSTRAINT uu_gacha_rounds_device_day_key, ADD CONSTRAINT uu_gacha_daily_turn UNIQUE(device,day,turn);
+      END IF; END $$`;
+      await sql`CREATE TABLE IF NOT EXISTS uu_fold_cards(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),question text NOT NULL,answer text NOT NULL,created timestamptz DEFAULT now())`;
+      await sql`CREATE TABLE IF NOT EXISTS uu_fold_answers(card uuid REFERENCES uu_fold_cards(id),device uuid,reply text NOT NULL,PRIMARY KEY(card,device))`;
       await sql`INSERT INTO uu_gacha_rounds(device,day,reward,used)
         SELECT device, DATE '2000-01-01', 4, used FROM uu_mango_tickets
-        ON CONFLICT(device,day) DO UPDATE SET used=true WHERE EXCLUDED.used AND NOT uu_gacha_rounds.used`;
+        ON CONFLICT(device,day,turn) DO UPDATE SET used=true WHERE EXCLUDED.used AND NOT uu_gacha_rounds.used`;
     })().catch(error=>{prizesReady=undefined;throw error});
   }
   const authorized=password=>!(typeof password!=='string'||!timingSafeEqual(scryptSync(password,'02e4da241a6311a32558a1d3cc9bae43',64),Buffer.from('521c322caded1cd3235b2dd7558c08250b88d3faee9c489971931dc07cf1a8fb1771c36965cd555bded2aaa6daa9584f32aa3b2635d137b85944d5ea4a9a3d6d','hex')));
@@ -95,6 +101,15 @@ export function journalData(app, sql, limit) {
     await ensurePrizes();
     switch(req.params.action){
       case 'list':break;
+      case 'plays':{
+        const n=req.body.plays;if(!Number.isInteger(n)||n<0||n>100)return res.sendStatus(400);
+        await sql`UPDATE uu_gacha_settings SET plays=${n} WHERE id=1`;break;
+      }
+      case 'fold':{
+        const {question,answer}=req.body;
+        if(typeof question!=='string'||typeof answer!=='string'||!question.trim()||!answer.trim()||question.length>160||answer.length>280)return res.sendStatus(400);
+        await sql`INSERT INTO uu_fold_cards(question,answer) VALUES(${question.trim()},${answer.trim()})`;break;
+      }
       case 'letter':{
         const letter=req.body.letter;
         if(typeof letter!=='string'||letter.length>4000)return res.sendStatus(400);
@@ -123,7 +138,7 @@ export function journalData(app, sql, limit) {
       }
       default:return res.sendStatus(404);
     }
-    const [settings]=await sql`SELECT chance,(SELECT round_id::text FROM uu_gacha_tea_months WHERE month=to_char(now() AT TIME ZONE 'Asia/Shanghai','YYYY-MM')) AS slot FROM uu_gacha_settings WHERE id=1`;
+    const [settings]=await sql`SELECT chance,plays,(SELECT round_id::text FROM uu_gacha_tea_months WHERE month=to_char(now() AT TIME ZONE 'Asia/Shanghai','YYYY-MM')) AS slot FROM uu_gacha_settings WHERE id=1`;
     const tickets=await sql`SELECT id::text,to_char(day,'YYYY-MM-DD') AS day,used FROM uu_gacha_rounds WHERE reward=4 AND NOT revoked ORDER BY uu_gacha_rounds.id DESC`;
     res.json({...settings,tickets});
   });
@@ -137,6 +152,16 @@ export function journalData(app, sql, limit) {
     const rows=await sql`SELECT used FROM uu_gacha_rounds WHERE NOT revoked AND device=${device} AND day=DATE '2000-01-01'`;
     if(action==='claim'&&!rows.length)return res.sendStatus(409);
     res.json(rows[0]||null);
+  });
+  app.post('/api/fold/:action',async(req,res)=>{
+    const {device,card,reply}=req.body||{};if(!uuid.test(device))return res.sendStatus(400);
+    await ensurePrizes();
+    if(req.params.action==='answer'){
+      if(!uuid.test(card)||typeof reply!=='string'||!reply.trim()||reply.length>280)return res.sendStatus(400);
+      await sql`INSERT INTO uu_fold_answers(card,device,reply) SELECT id,${device},${reply.trim()} FROM uu_fold_cards WHERE id=${card} ON CONFLICT DO NOTHING`;
+    }else if(req.params.action!=='view')return res.sendStatus(404);
+    const [row]=await sql`SELECT c.id,c.question,a.reply,CASE WHEN a.reply IS NOT NULL THEN c.answer END AS answer FROM uu_fold_cards c LEFT JOIN uu_fold_answers a ON a.card=c.id AND a.device=${device} ORDER BY c.created DESC LIMIT 1`;
+    res.json(row||null);
   });
   app.get('/api/gacha-wall',async(req,res)=>{
     const before=req.query.before??null;
@@ -153,8 +178,8 @@ export function journalData(app, sql, limit) {
     if(!uuid.test(device)||!['view','start','claim','post','use'].includes(action))return res.sendStatus(400);
     if(['claim','post','use'].includes(action)&&!/^\d{1,18}$/.test(id))return res.sendStatus(400);
     await ensurePrizes();
-    const [{today}]=await sql`SELECT to_char(now() AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD') AS today`;
-    if(action==='start')await sql`INSERT INTO uu_gacha_rounds(device,day) VALUES(${device},${today}::date) ON CONFLICT DO NOTHING`;
+    const [{today,plays}]=await sql`SELECT to_char(now() AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD') AS today,plays FROM uu_gacha_settings WHERE id=1`;
+    if(action==='start')await sql`INSERT INTO uu_gacha_rounds(device,day,turn) SELECT ${device},${today}::date,coalesce(max(turn),0)+1 FROM uu_gacha_rounds WHERE device=${device} AND day=${today}::date HAVING count(*)<${plays} AND count(*) FILTER(WHERE reward IS NULL)=0 ON CONFLICT DO NOTHING`;
     if(action==='claim'){
       // Lock the round and reserve the single monthly drink in the same statement as the award.
       await sql`WITH eligible AS MATERIALIZED (
@@ -174,9 +199,9 @@ export function journalData(app, sql, limit) {
       if(!changed.length)return res.sendStatus(404);
     }
     const rows=await sql`SELECT id::text,to_char(day,'YYYY-MM-DD') AS day,reward,posted,used,revoked FROM uu_gacha_rounds
-      WHERE device=${device} AND (day=${today}::date OR (reward IS NOT NULL AND NOT revoked)) ORDER BY day DESC`;
+      WHERE device=${device} AND (day=${today}::date OR (reward IS NOT NULL AND NOT revoked)) ORDER BY day DESC,turn DESC`;
     if(action==='claim'&&!rows.some(r=>r.id===String(id)&&r.day===today&&r.reward!==null))return res.sendStatus(409);
-    res.json({today,rows});
+    res.json({today,rows,plays});
   });
 
   app.get('/api/activity',async(_,res)=>{
